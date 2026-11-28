@@ -115,6 +115,22 @@ button,select,input{font:inherit;color:inherit}
 .io{display:block;width:100%;border:1px solid var(--line);background:var(--bg);border-radius:9px;padding:9px;font-family:ui-monospace,Menlo,monospace;font-size:12px;margin:8px 0;min-height:80px}
 .sep{border:0;border-top:1px solid var(--line);margin:16px 0}
 #imp-file{display:block;margin-top:8px;max-width:100%}
+.hero{padding:18px}
+.hero .lab{font-size:13px;color:var(--muted)}
+.hero .big{font-size:38px;font-weight:800;line-height:1.1;margin:4px 0 2px}
+.hero .spent{margin-top:16px}
+.hero .spent .top{display:flex;justify-content:space-between;gap:8px;font-size:13px;flex-wrap:wrap}
+.hero .spent .track{height:10px}
+.mini{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
+.mini .l{font-size:11px;color:var(--muted)}
+.mini .v{font-size:14px;font-weight:700}
+button.lg{border:0;background:transparent;text-align:left;padding:6px 4px;border-radius:8px;cursor:pointer;width:100%;font:inherit;color:inherit;min-height:38px}
+button.lg[aria-pressed="true"]{background:color-mix(in srgb,var(--accent) 12%,transparent);font-weight:800}
+button.lg:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.detail{width:100%;border-top:1px solid var(--line);padding-top:10px}
+.dhead{display:grid;grid-template-columns:12px 1fr auto;gap:8px;align-items:center;margin-bottom:6px}
+.drow{display:flex;justify-content:space-between;gap:10px;padding:5px 0;font-size:14px}
+@media (prefers-reduced-motion: no-preference){.donut circle{transition:stroke-width .2s,opacity .2s}}
 .note{font-size:12px;color:var(--muted);margin-top:14px}
 @media (prefers-reduced-motion: no-preference){.fill{transition:width .3s}}
 </style>
@@ -185,7 +201,7 @@ const DEFAULT = {
   tx:[]
 };
 
-let S, tab = 'apercu', view = 'budget';
+let S, tab = 'apercu', view = 'budget', sel = null;
 const now = new Date();
 let month = now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0');
 
@@ -208,50 +224,74 @@ function byCat(list){
 }
 const monthTx = () => S.tx.filter(t => t.date.slice(0,7) === month);
 
-function donut(data, total){
+function donut(data, total, cur){
   const R=70, C=2*Math.PI*R; let off=0, segs='';
   data.forEach(d=>{
-    const len = total ? d.value/total*C : 0;
-    segs += `<circle cx="100" cy="100" r="${R}" fill="none" stroke="${CATS[d.cat]}" stroke-width="30" stroke-dasharray="${len} ${C-len}" stroke-dashoffset="${-off}" transform="rotate(-90 100 100)"/>`;
+    const len = total ? d.value/total*C : 0, on = cur && cur.cat===d.cat, dash = Math.max(0, len-1.5);
+    segs += `<circle data-a="seg" data-c="${esc(d.cat)}" cx="100" cy="100" r="${R}" fill="none" stroke="${CATS[d.cat]}" stroke-width="${on?38:30}" stroke-dasharray="${dash} ${C-dash}" stroke-dashoffset="${-off}" transform="rotate(-90 100 100)" opacity="${cur&&!on?0.4:1}" style="cursor:pointer"/>`;
     off += len;
   });
   if(!total) segs = `<circle cx="100" cy="100" r="${R}" fill="none" stroke="var(--line)" stroke-width="30"/>`;
+  const nm = cur ? (cur.cat.length>16 ? cur.cat.slice(0,15)+'…' : cur.cat) : (view==='budget' ? 'Budget' : 'Dépensé');
+  const val = cur ? cur.value : total;
+  const third = cur && total ? `<text x="100" y="136" text-anchor="middle" font-size="11" style="fill:var(--muted)">${Math.round(cur.value/total*100)} %</text>` : '';
   return `<svg class="donut" viewBox="0 0 200 200" role="img" aria-label="Répartition des dépenses par catégorie">${segs}
-    <text x="100" y="96" text-anchor="middle" font-size="11" style="fill:var(--muted)">${view==='budget'?'Budget':'Dépensé'}</text>
-    <text x="100" y="118" text-anchor="middle" font-size="19" font-weight="800">${eur(total)}</text></svg>`;
+    <text x="100" y="94" text-anchor="middle" font-size="11" style="fill:var(--muted)">${esc(nm)}</text>
+    <text x="100" y="118" text-anchor="middle" font-size="19" font-weight="800">${eur(val)}</text>${third}</svg>`;
 }
 
 function renderApercu(){
   const inc = sum(S.income), bud = sum(S.budget), tx = monthTx(), spent = sum(tx);
+  const rest = inc - bud - unlinkedMonthly();
   const budCat = byCat(S.budget), txCat = byCat(tx);
   const src = view==='budget' ? budCat : txCat;
   const total = view==='budget' ? bud : spent;
   const data = [...CAT_LIST,UNK].map(c=>({cat:c,value:src[c]||0})).filter(d=>d.value>0).sort((a,b)=>b.value-a.value);
-  const rest = inc - bud - unlinkedMonthly();
+  const cur = data.find(d=>d.cat===sel) || null;
+  const pctSpent = bud ? Math.round(spent/bud*100) : 0;
+  const monthSave = sum(S.bills)/12;
+  const target = S.accounts.find(a=>a.id===S.saveAcc);
+  let detail = '';
+  if(cur){
+    const items = view==='budget'
+      ? S.budget.filter(b=>b.cat===cur.cat).sort((a,b)=>b.amount-a.amount).map(b=>({n:b.name, s:'', v:b.amount}))
+      : tx.filter(x=>(CATS[x.cat]?x.cat:UNK)===cur.cat).sort((a,b)=>b.date.localeCompare(a.date)).map(x=>({n:x.label, s:new Date(x.date+'T12:00:00').toLocaleDateString('fr-BE',{day:'numeric',month:'short'}), v:x.amount}));
+    detail = `<div class="detail"><div class="dhead"><span class="dot" style="background:${CATS[cur.cat]}"></span><strong>${esc(cur.cat)}</strong><span class="num">${eur(cur.value)}</span></div>
+      ${items.length ? items.map(i=>`<div class="drow"><span>${esc(i.n)}${i.s ? ` <span class="sub">· ${i.s}</span>` : ''}</span><span class="num">${eur(i.v)}</span></div>`).join('') : '<div class="empty">Aucun détail.</div>'}</div>`;
+  }
   return `
-  <h1>Gestion Finance</h1><p class="sub">Budget mensuel et dépenses par catégorie</p>
+  <h1>Gestion Finance</h1>
   <div class="month"><button class="btn" data-a="prev" aria-label="Mois précédent">‹</button><span class="name">${monthLabel(month)}</span><button class="btn" data-a="next" aria-label="Mois suivant">›</button></div>
-  <div class="tiles">
-    <div class="card tile"><div class="l">Revenus</div><div class="v num">${eur(inc)}</div></div>
-    <div class="card tile"><div class="l">Budget dépenses</div><div class="v num">${eur(bud)}</div></div>
-    <div class="card tile"><div class="l">Reste prévu</div><div class="v num ${rest>=0?'pos':'neg'}">${eur(rest)}</div></div>
-    <div class="card tile"><div class="l">Dépensé ce mois</div><div class="v num">${eur(spent)}</div></div>
+  <div class="card hero" style="margin-top:12px">
+    <div class="lab">Reste prévu ce mois</div>
+    <div class="big num ${rest>=0?'pos':'neg'}">${eur(rest)}</div>
+    <div class="lab">Revenus − budget${unlinkedMonthly()>0 ? ' − factures annuelles non liées' : ''}</div>
+    <div class="spent"><div class="top"><span>Dépensé ce mois</span><span class="num">${eur(spent)} sur ${eur(bud)} · ${pctSpent} %</span></div>
+      <div class="track"><div class="fill" style="width:${Math.min(100,pctSpent)}%;background:${pctSpent>100?'var(--bad)':'var(--accent)'}"></div></div>
+      ${pctSpent>100 ? `<div class="over">Budget dépassé de ${eur(spent-bud)}</div>` : ''}</div>
+    <div class="mini">
+      <div><div class="l">Revenus</div><div class="v num">${eur(inc)}</div></div>
+      <div><div class="l">Budget</div><div class="v num">${eur(bud)}</div></div>
+      <div><div class="l">À mettre de côté</div><div class="v num">${eur(monthSave)}</div>${target ? `<div class="l">sur ${esc(target.name)}</div>` : ''}</div>
+    </div>
   </div>
-  ${S.bills.length ? `<div class="card" style="margin-top:10px;display:flex;justify-content:space-between;gap:10px;align-items:center"><span>À mettre de côté par mois (factures annuelles)${S.accounts.find(a=>a.id===S.saveAcc)?' sur '+esc(S.accounts.find(a=>a.id===S.saveAcc).name):''}</span><strong class="num">${eur(sum(S.bills)/12)}</strong></div>` : ''}
   <div class="seg" role="group" aria-label="Type de diagramme">
     <button data-a="view" data-v="budget" aria-pressed="${view==='budget'}">Budget prévu</button>
     <button data-a="view" data-v="reel" aria-pressed="${view==='reel'}">Dépensé</button>
   </div>
   <div class="card" style="margin-top:12px">
     ${ total===0 ? `<div class="empty">Aucune dépense en ${monthLabel(month)}.<br>Ajoute-en dans l'onglet Dépenses.</div>` :
-    `<div class="donutbox">${donut(data,total)}
-      <div class="legend">${data.map(d=>`<div class="lg"><span class="dot" style="background:${CATS[d.cat]}"></span><span>${esc(d.cat)}</span><span class="num">${eur(d.value)}</span><span class="pct num">${Math.round(d.value/total*100)} %</span></div>`).join('')}</div></div>`}
+    `<div class="donutbox">${donut(data,total,cur)}
+      <div class="sub">${cur ? 'Touche la part à nouveau pour revenir au total.' : 'Touche une part ou une catégorie pour voir le détail.'}</div>
+      <div class="legend">${data.map(d=>`<button type="button" class="lg" data-a="seg" data-c="${esc(d.cat)}" aria-pressed="${!!cur && cur.cat===d.cat}"><span class="dot" style="background:${CATS[d.cat]}"></span><span>${esc(d.cat)}</span><span class="num">${eur(d.value)}</span><span class="pct num">${Math.round(d.value/total*100)} %</span></button>`).join('')}</div>
+      ${detail}</div>`}
   </div>
   <h2>Dépensé / budget par catégorie</h2>
   <div class="card bars">${[...CAT_LIST,UNK].filter(c=>(budCat[c]||0)>0||(txCat[c]||0)>0).map(c=>{
     const b=budCat[c]||0, s=txCat[c]||0, p=b?Math.min(100,s/b*100):100;
+    const col = s>b ? 'var(--bad)' : (b && s/b>=0.8 ? '#d9822b' : CATS[c]);
     return `<div class="bar"><div class="top"><span>${esc(c)}</span><span class="num">${eur(s)} / ${eur(b)}</span></div>
-      <div class="track"><div class="fill" style="width:${p}%;background:${s>b?'var(--bad)':CATS[c]}"></div></div>
+      <div class="track"><div class="fill" style="width:${p}%;background:${col}"></div></div>
       ${s>b?`<div class="over">Dépassé de ${eur(s-b)}</div>`:''}</div>`;
   }).join('')}</div>`;
 }
@@ -367,7 +407,9 @@ function renderComptes(){
   </form>
   <h2>Sauvegarde</h2>
   <div class="card">
-    <p class="sub" style="margin-bottom:8px">Exporter : copie le texte et garde-le dans tes notes.</p>
+    <button class="btn primary" data-a="share" style="width:100%">Enregistrer sur Google Drive</button>
+    <p class="sub" style="margin:8px 0 14px">Ouvre le menu de partage du téléphone : choisis Drive (ou Fichiers sur iPhone). ${S.lastExport ? 'Dernière sauvegarde : ' + new Date(S.lastExport).toLocaleDateString('fr-BE',{day:'numeric',month:'long',year:'numeric'}) + '.' : "Aucune sauvegarde envoyée pour l'instant."}</p>
+    <p class="sub" style="margin-bottom:8px">Sinon, exporte le texte et copie-le dans tes notes.</p>
     <button class="btn" data-a="export">Exporter mes données</button>
     ${exportText ? `<textarea class="io" id="exp-text" readonly rows="6" aria-label="Données exportées">${esc(exportText)}</textarea><button class="btn" data-a="copy">Copier le texte</button>` : ''}
     <hr class="sep">
@@ -448,6 +490,7 @@ document.addEventListener('click', e=>{
   const a = el.dataset.a, id = el.dataset.id;
   const confirmDel = key => { if(was === key) return true; pending = key; return false; };
   if(a==='tab'){ tab = el.dataset.t; window.scrollTo(0,0); }
+  else if(a==='seg'){ sel = (sel === el.dataset.c) ? null : el.dataset.c; }
   else if(a==='view'){ view = el.dataset.v; }
   else if(a==='prev'){ month = shiftMonth(month,-1); }
   else if(a==='next'){ month = shiftMonth(month,1); }
@@ -467,6 +510,18 @@ document.addEventListener('click', e=>{
   else if(a==='delinc'){ if(confirmDel('income:'+id)){ S.income = S.income.filter(x=>x.id!==id); save(); } }
   else if(a==='delacc'){ if(confirmDel('accounts:'+id)){ S.accounts = S.accounts.filter(x=>x.id!==id); if(S.saveAcc===id) S.saveAcc = ''; save(); } }
   else if(a==='delbill'){ if(confirmDel('bills:'+id)){ S.bills = S.bills.filter(x=>x.id!==id); save(); } }
+  else if(a==='share'){
+    const fname = 'gestion-finance-' + new Date().toISOString().slice(0,10) + '.json';
+    try{
+      const file = new File([JSON.stringify(S, null, 1)], fname, {type:'application/json'});
+      if(navigator.canShare && navigator.canShare({files:[file]})){
+        navigator.share({files:[file], title:'Sauvegarde Gestion Finance'}).then(
+          ()=>{ S.lastExport = new Date().toISOString(); save(); ioMsg = 'Sauvegarde envoyée.'; render(); },
+          err=>{ if(err && err.name !== 'AbortError'){ ioMsg = 'Partage impossible : utilise Exporter puis Copier le texte.'; render(); } });
+        ioMsg = '';
+      } else { ioMsg = "Le partage de fichier n'est pas disponible ici. Ouvre l'appli installée depuis ton hébergement, ou utilise Exporter puis Copier le texte."; }
+    } catch(err){ ioMsg = 'Partage impossible : utilise Exporter puis Copier le texte.'; }
+  }
   else if(a==='export'){ exportText = JSON.stringify(S, null, 1); ioMsg = ''; }
   else if(a==='copy'){
     const fail = ()=>{ ioMsg = 'Copie impossible : sélectionne le texte à la main.'; render(); };
